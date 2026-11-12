@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import {
   ActivityIndicator,
   Image,
@@ -14,7 +14,7 @@ import {
   SafeAreaView,
   useSafeAreaInsets,
 } from "react-native-safe-area-context";
-import { router } from "expo-router";
+import { router, useFocusEffect } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import DateTimePicker from "@react-native-community/datetimepicker";
 import { useTheme } from "@/hooks/use-theme";
@@ -106,17 +106,24 @@ export default function SearchScreen() {
     session?.user.user_metadata?.full_name as string | undefined
   )?.split(" ")[0];
 
-  useEffect(() => {
+  // Retries on every focus, not just mount — a one-shot fetch here can't
+  // recover from a transient failure (e.g. a cold-start network blip),
+  // leaving the From/To pickers permanently empty for the rest of the
+  // session. setFrom/setTo only fill in a default when still unset, so
+  // re-focusing never clobbers a location the passenger already picked.
+  const loadHome = useCallback(() => {
     void listLocations().then((data) => {
       setLocations(data);
-      setFrom(data[0] ?? null);
-      setTo(data[1] ?? data[0] ?? null);
+      setFrom((prev) => prev ?? data[0] ?? null);
+      setTo((prev) => prev ?? data[1] ?? data[0] ?? null);
       setLoading(false);
     });
     void listPopularRoutes(6).then(setPopularRoutes);
     void listActiveOperators().then(setOperators);
     void listOffers().then(setOffers);
   }, []);
+
+  useFocusEffect(loadHome);
 
   function openOperator(op: OperatorSummary) {
     router.push({ pathname: "/operators/[id]", params: { id: op.id } });
