@@ -24,6 +24,37 @@ function formatDateTime(iso: string) {
   });
 }
 
+function Cell({
+  label,
+  value,
+  labelColor,
+  valueColor,
+  emphasize,
+}: {
+  label: string;
+  value: string;
+  labelColor: string;
+  valueColor: string;
+  /** Matches BusConnect-web's `font-heading` treatment on the Amount cell
+   *  only — every other cell value there is plain body text. */
+  emphasize?: boolean;
+}) {
+  return (
+    <View style={styles.cell}>
+      <Text style={[styles.cellLabel, { color: labelColor }]}>{label}</Text>
+      <Text
+        style={[
+          styles.cellValue,
+          { color: valueColor },
+          emphasize && { fontFamily: BrandFonts.headingSemiBold },
+        ]}
+      >
+        {value}
+      </Text>
+    </View>
+  );
+}
+
 export default function TicketScreen() {
   const theme = useTheme();
   const { session } = useAuth();
@@ -98,35 +129,6 @@ export default function TicketScreen() {
     setTimeout(() => setCopied(false), 2000);
   }
 
-  function Cell({
-    label,
-    value,
-    valueColor,
-    emphasize,
-  }: {
-    label: string;
-    value: string;
-    valueColor?: string;
-    /** Matches BusConnect-web's `font-heading` treatment on the Amount cell
-     *  only — every other cell value there is plain body text. */
-    emphasize?: boolean;
-  }) {
-    return (
-      <View style={styles.cell}>
-        <Text style={[styles.cellLabel, { color: theme.textSecondary }]}>{label}</Text>
-        <Text
-          style={[
-            styles.cellValue,
-            { color: valueColor ?? theme.text },
-            emphasize && { fontFamily: BrandFonts.headingSemiBold },
-          ]}
-        >
-          {value}
-        </Text>
-      </View>
-    );
-  }
-
   return (
     <View style={{ flex: 1, backgroundColor: theme.background }}>
       {hero}
@@ -184,21 +186,44 @@ export default function TicketScreen() {
 
           <View style={styles.grid}>
             <View style={styles.gridRow}>
-              <Cell label="Operator" value={booking.trip?.bus?.operator?.name ?? "-"} />
-              <Cell label="Pickup point" value={booking.from_stop?.location?.name_en ?? "-"} />
+              <Cell
+                label="Operator"
+                value={booking.trip?.bus?.operator?.name ?? "-"}
+                labelColor={theme.textSecondary}
+                valueColor={theme.text}
+              />
+              <Cell
+                label="Pickup point"
+                value={booking.from_stop?.location?.name_en ?? "-"}
+                labelColor={theme.textSecondary}
+                valueColor={theme.text}
+              />
             </View>
             <View style={styles.gridRow}>
-              <Cell label="Seats" value={booking.seats.join(", ")} />
-              <Cell label="Reference" value={booking.id.slice(0, 8).toUpperCase()} />
+              <Cell
+                label="Seats"
+                value={booking.seats.join(", ")}
+                labelColor={theme.textSecondary}
+                valueColor={theme.text}
+              />
+              <Cell
+                label="Reference"
+                value={booking.id.slice(0, 8).toUpperCase()}
+                labelColor={theme.textSecondary}
+                valueColor={theme.text}
+              />
             </View>
             <View style={styles.gridRow}>
               <Cell
                 label="Departs"
                 value={booking.trip?.depart_at ? formatDateTime(booking.trip.depart_at) : "-"}
+                labelColor={theme.textSecondary}
+                valueColor={theme.text}
               />
               <Cell
                 label="Amount"
                 value={`LKR ${Number(booking.amount).toLocaleString("en-LK")}`}
+                labelColor={theme.textSecondary}
                 valueColor={theme.brand}
                 emphasize
               />
