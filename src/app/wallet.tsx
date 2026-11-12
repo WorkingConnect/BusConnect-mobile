@@ -200,22 +200,14 @@ function TransactionRow({
   const swipeableRef = useRef<SwipeableMethods>(null);
 
   function renderRightActions(progress: SharedValue<number>) {
-    const style = useAnimatedStyle(() => ({
-      transform: [{ scale: Math.min(progress.value, 1) }],
-    }));
     return (
-      <Animated.View style={[styles.deleteAction, style]}>
-        <Pressable
-          onPress={() => {
-            swipeableRef.current?.close();
-            onDelete();
-          }}
-          style={styles.deleteButton}
-          hitSlop={8}
-        >
-          <Ionicons name="trash-outline" size={20} color="#fff" />
-        </Pressable>
-      </Animated.View>
+      <DeleteAction
+        progress={progress}
+        onDelete={() => {
+          swipeableRef.current?.close();
+          onDelete();
+        }}
+      />
     );
   }
 
@@ -273,6 +265,19 @@ function TransactionRow({
         </Text>
       </View>
     </Swipeable>
+  );
+}
+
+function DeleteAction({ progress, onDelete }: { progress: SharedValue<number>; onDelete: () => void }) {
+  const style = useAnimatedStyle(() => ({
+    transform: [{ scale: Math.min(progress.value, 1) }],
+  }));
+  return (
+    <Animated.View style={[styles.deleteAction, style]}>
+      <Pressable onPress={onDelete} style={styles.deleteButton} hitSlop={8}>
+        <Ionicons name="trash-outline" size={20} color="#fff" />
+      </Pressable>
+    </Animated.View>
   );
 }
 
