@@ -57,10 +57,14 @@ export default function TabsLayout() {
           ),
         }}
       />
+      {/* Hidden for now — onboard wallet-fare QR isn't ready to ship yet.
+       *  href: null removes it from the tab bar without deleting the route,
+       *  so it's a one-line revert once it's ready. */}
       <Tabs.Screen
         name="my-qr"
         options={{
           title: "My QR",
+          href: null,
           tabBarIcon: ({ color, focused, size }) => (
             <Ionicons name={focused ? "qr-code" : "qr-code-outline"} color={color} size={size} />
           ),
