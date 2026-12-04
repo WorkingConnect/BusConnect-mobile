@@ -234,10 +234,11 @@ export interface BookingResult {
   amount: number;
 }
 
-/** MPGS Hosted Checkout: session id + SDK URL to hand to Checkout.configure(). */
-export interface MpgsCheckoutSession {
-  sessionId: string;
-  checkoutJsUrl: string;
+/** Dialog Pay Business hosted checkout: transaction id + the hosted page URL
+ *  to load directly (no client-side SDK, unlike MPGS). */
+export interface DialogCheckoutSession {
+  transactionId: string;
+  url: string;
 }
 
 /** Live GPS position from the conductor's device, if it's pushing one yet. */
@@ -395,7 +396,7 @@ export function getMyReview(accessToken: string, tripId: string) {
 }
 
 export function checkoutBooking(accessToken: string, bookingId: string) {
-  return request<MpgsCheckoutSession>(`/bookings/${bookingId}/pay`, {
+  return request<DialogCheckoutSession>(`/bookings/${bookingId}/pay`, {
     method: "POST",
     accessToken,
   });
@@ -454,7 +455,7 @@ export function hideWalletTransaction(accessToken: string, id: string) {
 }
 
 export function topupWallet(accessToken: string, amount: number) {
-  return request<MpgsCheckoutSession>("/wallet/topup", {
+  return request<DialogCheckoutSession>("/wallet/topup", {
     method: "POST",
     body: JSON.stringify({ amount }),
     accessToken,

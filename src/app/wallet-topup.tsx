@@ -12,58 +12,17 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
 import {
   WebView,
-  type WebViewMessageEvent,
   type WebViewNavigation,
 } from "react-native-webview";
+import type { WebViewErrorEvent } from "react-native-webview/lib/WebViewTypes";
 import { router } from "expo-router";
 import { useTheme } from "@/hooks/use-theme";
 import { useAuth } from "@/lib/auth";
-import { topupWallet, ApiError, type MpgsCheckoutSession } from "@/lib/api";
+import { topupWallet, ApiError, type DialogCheckoutSession } from "@/lib/api";
 import { BrandFonts, Spacing } from "@/constants/theme";
 
 const PRESET_AMOUNTS = [500, 1000, 1500, 2000, 5000];
 const MIN_AMOUNT = 500;
-
-/** Same MPGS Hosted Checkout shell as the booking checkout screen — see
- *  checkout/[id].tsx for why the callbacks are function *names*, not URLs. */
-function checkoutHtml(checkout: MpgsCheckoutSession) {
-  return `<!doctype html><html>
-  <head>
-    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1" />
-    <style>html, body { margin: 0; padding: 0; }</style>
-  </head>
-  <body>
-    <script>
-      window.mpgsErrorCallback = function (err) {
-        window.ReactNativeWebView.postMessage(JSON.stringify({ type: "error", err: String(err) }));
-      };
-      window.mpgsCancelCallback = function () {
-        window.ReactNativeWebView.postMessage(JSON.stringify({ type: "cancel" }));
-      };
-      // Global safety net — Checkout.configure() can throw asynchronously
-      // outside the try/catch below when this document has no real origin.
-      window.onerror = function (message) {
-        window.mpgsErrorCallback(message);
-      };
-    </script>
-    <script
-      src="${checkout.checkoutJsUrl}"
-      data-error="mpgsErrorCallback"
-      data-cancel="mpgsCancelCallback"
-      onerror="window.mpgsErrorCallback('checkout.min.js failed to load')"
-    ></script>
-    <script>
-      (async function () {
-        try {
-          await window.Checkout.configure({ session: { id: "${checkout.sessionId}" } });
-          await window.Checkout.showPaymentPage();
-        } catch (err) {
-          window.mpgsErrorCallback(err);
-        }
-      })();
-    </script>
-  </body></html>`;
-}
 
 type Stage = "amount" | "starting" | "checkout";
 
@@ -72,7 +31,7 @@ export default function WalletTopupScreen() {
   const { session } = useAuth();
   const [stage, setStage] = useState<Stage>("amount");
   const [amountText, setAmountText] = useState(String(PRESET_AMOUNTS[0]));
-  const [checkout, setCheckout] = useState<MpgsCheckoutSession | null>(null);
+  const [checkout, setCheckout] = useState<DialogCheckoutSession | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const amount = Number(amountText);
@@ -97,13 +56,14 @@ export default function WalletTopupScreen() {
       });
   }
 
-  // MPGS's return_url resolves through our API to `${webBaseUrl}/wallet?...`
-  // — once the WebView reaches that, hand off to the native wallet screen.
-  // Must NOT match our own API's intermediate return endpoint
-  // (`/api/wallet/mpgs/return`), which also contains "/wallet" — matching it
-  // there blocks the WebView from ever loading that URL via
-  // onShouldStartLoadWithRequest, so the backend confirmation handler that
-  // credits the balance, logs the transaction, and sends SMS never runs.
+  // Dialog's redirectUrl resolves through our API to
+  // `${webBaseUrl}/wallet?...` — once the WebView reaches that, hand off to
+  // the native wallet screen. Must NOT match our own API's intermediate
+  // return endpoint (`/api/wallet/dialog/return`), which also contains
+  // "/wallet" — matching it there blocks the WebView from ever loading that
+  // URL via onShouldStartLoadWithRequest, so the backend confirmation
+  // handler that credits the balance, logs the transaction, and sends SMS
+  // never runs.
   function isFinalWalletPage(url: string) {
     return url.includes("/wallet") && !url.includes("/api/");
   }
@@ -115,17 +75,12 @@ export default function WalletTopupScreen() {
     if (isFinalWalletPage(nav.url)) backToWallet();
   }
 
-  function onMessage(event: WebViewMessageEvent) {
-    try {
-      const data = JSON.parse(event.nativeEvent.data);
-      if (data.type === "error") {
-        console.log("[mpgs webview topup] error:", data.err);
-        setError("Payment could not start. Please try again.");
-        setStage("amount");
-      }
-    } catch {
-      // ignore malformed messages
-    }
+  // Dialog's hosted page is loaded directly (no SDK, no postMessage bridge)
+  // — a load failure here means the page itself didn't load, not a decline
+  // (declines/cancels still land on the redirect URL above).
+  function onLoadError(_event: WebViewErrorEvent) {
+    setError("Payment could not start. Please try again.");
+    setStage("amount");
   }
 
   const hero = (
@@ -154,12 +109,11 @@ export default function WalletTopupScreen() {
         {hero}
         <WebView
           style={{ flex: 1 }}
-          // baseUrl gives this raw-HTML document a real https:// origin —
-          // without it MPGS's checkout.min.js throws inside
-          // Checkout.configure() (see checkout/[id].tsx for the full story).
-          source={{ html: checkoutHtml(checkout), baseUrl: "https://busconnect.lk" }}
+          // Load Dialog's hosted checkout page directly — see checkout/[id].tsx
+          // for why this no longer needs an HTML bootstrap shell.
+          source={{ uri: checkout.url }}
           onNavigationStateChange={onNavigate}
-          onMessage={onMessage}
+          onError={onLoadError}
           onShouldStartLoadWithRequest={(req) => {
             if (isFinalWalletPage(req.url)) {
               backToWallet();
@@ -167,10 +121,8 @@ export default function WalletTopupScreen() {
             }
             return true;
           }}
-          // Forces a mobile viewport on every page this WebView navigates to
-          // (including MPGS's real hosted page after showPaymentPage()'s
-          // internal redirect) — the <meta> baked into checkoutHtml() only
-          // covers our own bootstrap document. See checkout/[id].tsx.
+          // Forces a mobile viewport on every page this WebView navigates to,
+          // including Dialog's real hosted page. See checkout/[id].tsx.
           injectedJavaScriptBeforeContentLoaded={`
             (function () {
               var meta = document.querySelector('meta[name="viewport"]');

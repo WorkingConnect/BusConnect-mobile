@@ -15,9 +15,9 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
 import {
   WebView,
-  type WebViewMessageEvent,
   type WebViewNavigation,
 } from "react-native-webview";
+import type { WebViewErrorEvent } from "react-native-webview/lib/WebViewTypes";
 import { useLocalSearchParams, router } from "expo-router";
 import { useTheme } from "@/hooks/use-theme";
 import { useAuth } from "@/lib/auth";
@@ -31,7 +31,7 @@ import {
   removeBookingOffer,
   ApiError,
   type Booking,
-  type MpgsCheckoutSession,
+  type DialogCheckoutSession,
   type Wallet,
 } from "@/lib/api";
 import { BrandFonts, Spacing } from "@/constants/theme";
@@ -50,11 +50,10 @@ function formatCountdown(totalSeconds: number) {
 /**
  * Pins the viewport and defeats WebKit's auto-zoom-on-input-focus behaviour
  * (triggered by any focused field under 16px, regardless of viewport
- * settings — see the injectedJavaScript comment below) on whatever page is
- * currently loaded in the checkout WebView, ours or MPGS's own. A no-op if
- * run more than once (setting the same meta content / re-appending an
- * already-present <style id="..."> tag is harmless), so it's safe to inject
- * both before and after each navigation.
+ * settings) on whatever page is currently loaded in the checkout WebView —
+ * Dialog's own hosted page. A no-op if run more than once (setting the same
+ * meta content / re-appending an already-present <style id="..."> tag is
+ * harmless), so it's safe to inject on every navigation.
  */
 const PIN_ZOOM_SCRIPT = `
   (function () {
@@ -75,61 +74,6 @@ const PIN_ZOOM_SCRIPT = `
   })();
   true;
 `;
-
-/**
- * A minimal HTML shell that loads MPGS's hosted-checkout SDK and hands it
- * only the session id — the SDK then does a full-page redirect to MPGS's own
- * payment page inside this WebView. data-error/data-cancel are function
- * *names* the SDK looks up on window, not URLs; they only fire for a problem
- * before the page ever leaves (bad/expired session) — there is no
- * client-side success callback for this flow at all.
- */
-function checkoutHtml(checkout: MpgsCheckoutSession) {
-  // Warms up DNS/TLS for MPGS's domain while the rest of this bootstrap
-  // page is still parsing, instead of only starting that handshake once the
-  // <script src> below is reached — shaves a real round trip off what was
-  // otherwise a fully cold connection to an external domain.
-  const mpgsOrigin = new URL(checkout.checkoutJsUrl).origin;
-  return `<!doctype html><html>
-  <head>
-    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
-    <link rel="preconnect" href="${mpgsOrigin}" />
-    <link rel="dns-prefetch" href="${mpgsOrigin}" />
-    <style>html, body { margin: 0; padding: 0; }</style>
-  </head>
-  <body>
-    <script>
-      window.mpgsErrorCallback = function (err) {
-        window.ReactNativeWebView.postMessage(JSON.stringify({ type: "error", err: String(err) }));
-      };
-      window.mpgsCancelCallback = function () {
-        window.ReactNativeWebView.postMessage(JSON.stringify({ type: "cancel" }));
-      };
-      // Global safety net — Checkout.configure() can throw asynchronously
-      // outside the try/catch below (observed when this document had no
-      // baseUrl, so window.onerror is worth keeping even now that it does).
-      window.onerror = function (message) {
-        window.mpgsErrorCallback(message);
-      };
-    </script>
-    <script
-      src="${checkout.checkoutJsUrl}"
-      data-error="mpgsErrorCallback"
-      data-cancel="mpgsCancelCallback"
-      onerror="window.mpgsErrorCallback('checkout.min.js failed to load')"
-    ></script>
-    <script>
-      (async function () {
-        try {
-          await window.Checkout.configure({ session: { id: "${checkout.sessionId}" } });
-          await window.Checkout.showPaymentPage();
-        } catch (err) {
-          window.mpgsErrorCallback(err);
-        }
-      })();
-    </script>
-  </body></html>`;
-}
 
 type Stage = "loading" | "choose" | "wallet-confirm" | "wallet-paying" | "card";
 
@@ -244,7 +188,7 @@ export default function CheckoutScreen() {
   const [stage, setStage] = useState<Stage>("loading");
   const [booking, setBooking] = useState<Booking | null>(null);
   const [wallet, setWallet] = useState<Wallet | null>(null);
-  const [checkout, setCheckout] = useState<MpgsCheckoutSession | null>(null);
+  const [checkout, setCheckout] = useState<DialogCheckoutSession | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [secondsLeft, setSecondsLeft] = useState<number | null>(null);
   const amount = booking?.amount ?? null;
@@ -255,7 +199,7 @@ export default function CheckoutScreen() {
   // rather than just the first one.
   const expired = secondsLeft === 0;
   // The operator's own rate — every operator has one (default 2%), server-
-  // computed the same way on both charging paths (mpgs.service.ts,
+  // computed the same way on both charging paths (dialog.service.ts,
   // pay_booking_from_wallet()). Falls back to 2 only if it's ever missing.
   const convenienceFeePct = booking?.trip?.bus?.operator?.convenience_fee_pct ?? 2;
   const discountAmount = Number(booking?.discount_amount ?? 0);
@@ -358,7 +302,7 @@ export default function CheckoutScreen() {
   }
 
   function onNavigate(nav: WebViewNavigation) {
-    // MPGS's return_url resolves through our API to
+    // Dialog's redirectUrl resolves through our API to
     // `${webBaseUrl}/bookings/{id}?...` — once the WebView reaches that,
     // hand off to the native ticket screen instead of rendering the web page.
     if (id && nav.url.includes(`/bookings/${id}`)) {
@@ -366,16 +310,11 @@ export default function CheckoutScreen() {
     }
   }
 
-  function onMessage(event: WebViewMessageEvent) {
-    try {
-      const data = JSON.parse(event.nativeEvent.data);
-      if (data.type === "error") {
-        setError("Payment could not start. Please try again.");
-      }
-      // "cancel" is rare for this redirect mode; leave the WebView showing.
-    } catch {
-      // ignore malformed messages
-    }
+  // Dialog's hosted page is loaded directly (no SDK, no postMessage bridge)
+  // — a load failure here means the page itself didn't load, not a payment
+  // decline (declines/cancels still land on the redirect URL above).
+  function onLoadError(_event: WebViewErrorEvent) {
+    setError("Payment could not start. Please try again.");
   }
 
   const hero = (
@@ -813,15 +752,14 @@ export default function CheckoutScreen() {
       {hero}
       <WebView
         style={{ flex: 1 }}
-        // baseUrl gives this raw-HTML document a real https:// origin instead
-        // of null/about:blank. Without it, MPGS's checkout.min.js throws an
-        // uncaught error inside Checkout.configure() (masked as a generic
-        // cross-origin "Script error." by the browser's same-origin script
-        // error policy) — almost certainly an anti-embedding origin check in
-        // their SDK rejecting a document with no real origin.
-        source={{ html: checkoutHtml(checkout), baseUrl: "https://busconnect.lk" }}
+        // Load Dialog's hosted checkout page directly — unlike MPGS's
+        // checkout.min.js SDK (which needed a bootstrap HTML shell with a
+        // real baseUrl origin to avoid an anti-embedding script error),
+        // Dialog's Connect API hands back a ready-to-use URL with nothing to
+        // configure client-side.
+        source={{ uri: checkout.url }}
         onNavigationStateChange={onNavigate}
-        onMessage={onMessage}
+        onError={onLoadError}
         onShouldStartLoadWithRequest={(req) => {
           if (id && req.url.includes(`/bookings/${id}`)) {
             router.replace({ pathname: "/bookings/[id]", params: { id } });
@@ -829,15 +767,11 @@ export default function CheckoutScreen() {
           }
           return true;
         }}
-        // The viewport meta tag baked into checkoutHtml() only covers our own
-        // bootstrap document — showPaymentPage() then navigates the WebView
-        // to MPGS's own hosted page, a completely different document our
-        // meta tag never touches. injectedJavaScriptBeforeContentLoaded runs
-        // on every navigation in this WebView (unlike source.html), so it's
-        // the only way to reach MPGS's real page.
-        //
-        // Two separate fixes, both needed — this is what was causing the
-        // screen to zoom in and never settle while entering card details:
+        // injectedJavaScriptBeforeContentLoaded runs on every navigation in
+        // this WebView, so it reaches Dialog's real hosted page (not just an
+        // initial bootstrap document) — needed to fix two separate issues
+        // that caused the screen to zoom in and never settle while entering
+        // card details:
         //  1. A correct, explicit no-zoom viewport (maximum-scale=1 AND
         //     user-scalable=no — Android WebView respects the former,
         //     iOS WKWebView the latter).
@@ -846,9 +780,9 @@ export default function CheckoutScreen() {
         //     WebKit auto-zooms the whole page on focus for any input whose
         //     font-size is under 16px, to keep the text legible — a
         //     documented iOS Safari/WKWebView behaviour, not a bug in our
-        //     viewport setup, and MPGS's own page uses a smaller size. A
-        //     <style> tag (vs. setting each input's style once) keeps working
-        //     even for fields MPGS's own JS renders after this script runs.
+        //     viewport setup. A <style> tag (vs. setting each input's style
+        //     once) keeps working even for fields rendered after this script
+        //     runs.
         injectedJavaScriptBeforeContentLoaded={PIN_ZOOM_SCRIPT}
         startInLoadingState
         renderLoading={() => (
