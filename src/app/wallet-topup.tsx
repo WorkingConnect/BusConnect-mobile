@@ -1,6 +1,7 @@
 import { useState } from "react";
 import {
   ActivityIndicator,
+  Image,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -248,6 +249,11 @@ export default function WalletTopupScreen() {
         >
           <Text style={styles.submitButtonText}>Top Up Wallet</Text>
         </Pressable>
+        <Image
+          source={require("../../assets/images/payment.jpeg")}
+          style={styles.cardLogos}
+          resizeMode="contain"
+        />
       </ScrollView>
     </View>
   );
@@ -329,5 +335,12 @@ const styles = StyleSheet.create({
     color: "#fff",
     fontWeight: "700",
     fontSize: 16,
+  },
+  cardLogos: {
+    width: 160,
+    height: 28,
+    alignSelf: "center",
+    marginTop: Spacing.four,
+    opacity: 0.8,
   },
 });
