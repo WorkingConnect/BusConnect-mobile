@@ -2,7 +2,9 @@ import { useState } from "react";
 import {
   ActivityIndicator,
   Image,
+  KeyboardAvoidingView,
   Modal,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -25,6 +27,33 @@ import { BrandFonts, Spacing } from "@/constants/theme";
 
 const PRESET_AMOUNTS = [500, 1000, 1500, 2000, 5000];
 const MIN_AMOUNT = 500;
+
+/**
+ * Pins the viewport and defeats WebKit's auto-zoom-on-input-focus behaviour
+ * (triggered by any focused field under 16px, regardless of viewport
+ * settings) on whatever page is currently loaded in the checkout WebView —
+ * Dialog's own hosted page. A no-op if run more than once, so it's safe to
+ * inject on every navigation. See checkout/[id].tsx for the same fix.
+ */
+const PIN_ZOOM_SCRIPT = `
+  (function () {
+    var meta = document.querySelector('meta[name="viewport"]');
+    if (!meta) {
+      meta = document.createElement('meta');
+      meta.name = 'viewport';
+      document.head && document.head.appendChild(meta);
+    }
+    meta.content = 'width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no';
+
+    if (document.head && !document.getElementById('busconnect-pin-zoom-style')) {
+      var style = document.createElement('style');
+      style.id = 'busconnect-pin-zoom-style';
+      style.textContent = 'input, select, textarea, button { font-size: 16px !important; }';
+      document.head.appendChild(style);
+    }
+  })();
+  true;
+`;
 
 type Stage = "amount" | "starting" | "checkout";
 
@@ -123,11 +152,12 @@ export default function WalletTopupScreen() {
     >
       <View style={styles.sheetBackdrop}>
         <Pressable style={StyleSheet.absoluteFill} onPress={closeCheckoutSheet} />
-        <View
+        <KeyboardAvoidingView
           style={[
             styles.sheetCard,
-            { backgroundColor: theme.background, paddingBottom: insets.bottom || Spacing.four },
+            { backgroundColor: theme.background },
           ]}
+          behavior={Platform.OS === "ios" ? "padding" : undefined}
         >
           <View style={[styles.sheetHandle, { backgroundColor: theme.border }]} />
           <Pressable
@@ -149,7 +179,7 @@ export default function WalletTopupScreen() {
 
           {stage === "checkout" && checkout && (
             <WebView
-              style={styles.sheetWebview}
+              style={[styles.sheetWebview, { marginBottom: insets.bottom || Spacing.four }]}
               // Load Dialog's hosted checkout page directly — see checkout/[id].tsx
               // for why this no longer needs an HTML bootstrap shell.
               source={{ uri: checkout.url }}
@@ -162,20 +192,10 @@ export default function WalletTopupScreen() {
                 }
                 return true;
               }}
-              // Forces a mobile viewport on every page this WebView navigates to,
-              // including Dialog's real hosted page. See checkout/[id].tsx.
-              injectedJavaScriptBeforeContentLoaded={`
-                (function () {
-                  var meta = document.querySelector('meta[name="viewport"]');
-                  if (!meta) {
-                    meta = document.createElement('meta');
-                    meta.name = 'viewport';
-                    document.head && document.head.appendChild(meta);
-                  }
-                  meta.content = 'width=device-width, initial-scale=1, maximum-scale=1';
-                })();
-                true;
-              `}
+              // injectedJavaScriptBeforeContentLoaded runs on every navigation,
+              // so it reaches Dialog's real hosted page too — see PIN_ZOOM_SCRIPT
+              // above for why this is needed (not just a viewport meta tag).
+              injectedJavaScriptBeforeContentLoaded={PIN_ZOOM_SCRIPT}
               startInLoadingState
               renderLoading={() => (
                 <View style={[StyleSheet.absoluteFill, { alignItems: "center", justifyContent: "center", backgroundColor: theme.background }]}>
@@ -184,7 +204,7 @@ export default function WalletTopupScreen() {
               )}
             />
           )}
-        </View>
+        </KeyboardAvoidingView>
       </View>
     </Modal>
   );

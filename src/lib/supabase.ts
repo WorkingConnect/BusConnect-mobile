@@ -1,4 +1,5 @@
 import "react-native-url-polyfill/auto";
+import { AppState } from "react-native";
 import * as SecureStore from "expo-secure-store";
 import { createClient } from "@supabase/supabase-js";
 
@@ -55,4 +56,20 @@ export const supabase = createClient(supabaseUrl, supabaseKey, {
     persistSession: true,
     detectSessionInUrl: false,
   },
+});
+
+// supabase-js schedules its proactive token refresh via a JS timer set
+// relative to whenever the session was last read — that timer doesn't
+// survive the app being backgrounded (suspended JS runtime) or a Fast
+// Refresh/reload during development. Without this, a session can sit on a
+// silently-expired access token until some unrelated event happens to touch
+// auth state, surfacing as a generic "Invalid or expired token" from the API
+// instead of a transparent refresh. This is Supabase's own documented fix
+// for React Native: https://supabase.com/docs/reference/javascript/auth-startautorefresh
+AppState.addEventListener("change", (state) => {
+  if (state === "active") {
+    supabase.auth.startAutoRefresh();
+  } else {
+    supabase.auth.stopAutoRefresh();
+  }
 });

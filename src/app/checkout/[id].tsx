@@ -679,11 +679,12 @@ export default function CheckoutScreen() {
         >
           <View style={styles.sheetBackdrop}>
             <Pressable style={StyleSheet.absoluteFill} onPress={closeCardSheet} />
-            <View
+            <KeyboardAvoidingView
               style={[
                 styles.sheetCard,
-                { backgroundColor: theme.background, paddingBottom: insets.bottom || Spacing.four },
+                { backgroundColor: theme.background },
               ]}
+              behavior={Platform.OS === "ios" ? "padding" : undefined}
             >
               <View style={[styles.sheetHandle, { backgroundColor: theme.border }]} />
               <Pressable
@@ -705,7 +706,7 @@ export default function CheckoutScreen() {
 
               {checkout && (
                 <WebView
-                  style={styles.sheetWebview}
+                  style={[styles.sheetWebview, { marginBottom: insets.bottom || Spacing.four }]}
                   // Load Dialog's hosted checkout page directly — unlike MPGS's
                   // checkout.min.js SDK (which needed a bootstrap HTML shell with a
                   // real baseUrl origin to avoid an anti-embedding script error),
@@ -746,7 +747,7 @@ export default function CheckoutScreen() {
                   )}
                 />
               )}
-            </View>
+            </KeyboardAvoidingView>
           </View>
         </Modal>
       </View>
