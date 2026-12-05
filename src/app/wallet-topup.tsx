@@ -2,6 +2,7 @@ import { useState } from "react";
 import {
   ActivityIndicator,
   Image,
+  Modal,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -9,7 +10,7 @@ import {
   View,
 } from "react-native";
 import { Text } from "@/components/ui/text";
-import { SafeAreaView } from "react-native-safe-area-context";
+import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
 import {
   WebView,
@@ -29,6 +30,7 @@ type Stage = "amount" | "starting" | "checkout";
 
 export default function WalletTopupScreen() {
   const theme = useTheme();
+  const insets = useSafeAreaInsets();
   const { session } = useAuth();
   const [stage, setStage] = useState<Stage>("amount");
   const [amountText, setAmountText] = useState(String(PRESET_AMOUNTS[0]));
@@ -104,62 +106,88 @@ export default function WalletTopupScreen() {
     </SafeAreaView>
   );
 
-  if (stage === "checkout" && checkout) {
-    return (
-      <View style={{ flex: 1, backgroundColor: theme.background }}>
-        {hero}
-        <WebView
-          style={{ flex: 1 }}
-          // Load Dialog's hosted checkout page directly — see checkout/[id].tsx
-          // for why this no longer needs an HTML bootstrap shell.
-          source={{ uri: checkout.url }}
-          onNavigationStateChange={onNavigate}
-          onError={onLoadError}
-          onShouldStartLoadWithRequest={(req) => {
-            if (isFinalWalletPage(req.url)) {
-              backToWallet();
-              return false;
-            }
-            return true;
-          }}
-          // Forces a mobile viewport on every page this WebView navigates to,
-          // including Dialog's real hosted page. See checkout/[id].tsx.
-          injectedJavaScriptBeforeContentLoaded={`
-            (function () {
-              var meta = document.querySelector('meta[name="viewport"]');
-              if (!meta) {
-                meta = document.createElement('meta');
-                meta.name = 'viewport';
-                document.head && document.head.appendChild(meta);
-              }
-              meta.content = 'width=device-width, initial-scale=1, maximum-scale=1';
-            })();
-            true;
-          `}
-          startInLoadingState
-          renderLoading={() => (
-            <View style={[StyleSheet.absoluteFill, { alignItems: "center", justifyContent: "center", backgroundColor: theme.background }]}>
-              <ActivityIndicator color={theme.brand} />
-            </View>
-          )}
-        />
-      </View>
-    );
+  // Cancelling out of the sheet mid-checkout just drops back to the amount
+  // screen — the hold on Dialog's side simply expires on its own TTL, nothing
+  // to clean up here.
+  function closeCheckoutSheet() {
+    setStage("amount");
   }
 
-  if (stage === "starting") {
-    return (
-      <View style={{ flex: 1, backgroundColor: theme.background }}>
-        {hero}
-        <View style={styles.center}>
-          <ActivityIndicator color={theme.brand} />
-          <Text style={{ color: theme.textSecondary, marginTop: 12 }}>
-            Redirecting to secure checkout…
-          </Text>
+  const checkoutSheet = (
+    <Modal
+      visible={stage === "starting" || stage === "checkout"}
+      transparent
+      animationType="slide"
+      statusBarTranslucent
+      onRequestClose={closeCheckoutSheet}
+    >
+      <View style={styles.sheetBackdrop}>
+        <Pressable style={StyleSheet.absoluteFill} onPress={closeCheckoutSheet} />
+        <View
+          style={[
+            styles.sheetCard,
+            { backgroundColor: theme.background, paddingBottom: insets.bottom || Spacing.four },
+          ]}
+        >
+          <View style={[styles.sheetHandle, { backgroundColor: theme.border }]} />
+          <Pressable
+            onPress={closeCheckoutSheet}
+            hitSlop={10}
+            style={styles.sheetCloseFab}
+          >
+            <Ionicons name="close" size={18} color="#fff" />
+          </Pressable>
+
+          {stage === "starting" && (
+            <View style={styles.center}>
+              <ActivityIndicator color={theme.brand} />
+              <Text style={{ color: theme.textSecondary, marginTop: 12 }}>
+                Redirecting to secure checkout…
+              </Text>
+            </View>
+          )}
+
+          {stage === "checkout" && checkout && (
+            <WebView
+              style={styles.sheetWebview}
+              // Load Dialog's hosted checkout page directly — see checkout/[id].tsx
+              // for why this no longer needs an HTML bootstrap shell.
+              source={{ uri: checkout.url }}
+              onNavigationStateChange={onNavigate}
+              onError={onLoadError}
+              onShouldStartLoadWithRequest={(req) => {
+                if (isFinalWalletPage(req.url)) {
+                  backToWallet();
+                  return false;
+                }
+                return true;
+              }}
+              // Forces a mobile viewport on every page this WebView navigates to,
+              // including Dialog's real hosted page. See checkout/[id].tsx.
+              injectedJavaScriptBeforeContentLoaded={`
+                (function () {
+                  var meta = document.querySelector('meta[name="viewport"]');
+                  if (!meta) {
+                    meta = document.createElement('meta');
+                    meta.name = 'viewport';
+                    document.head && document.head.appendChild(meta);
+                  }
+                  meta.content = 'width=device-width, initial-scale=1, maximum-scale=1';
+                })();
+                true;
+              `}
+              startInLoadingState
+              renderLoading={() => (
+                <View style={[StyleSheet.absoluteFill, { alignItems: "center", justifyContent: "center", backgroundColor: theme.background }]}>
+                  <ActivityIndicator color={theme.brand} />
+                </View>
+              )}
+            />
+          )}
         </View>
       </View>
-    );
-  }
+    </Modal>
+  );
 
   return (
     <View style={{ flex: 1, backgroundColor: theme.background }}>
@@ -255,12 +283,46 @@ export default function WalletTopupScreen() {
           resizeMode="contain"
         />
       </ScrollView>
+      {checkoutSheet}
     </View>
   );
 }
 
 const styles = StyleSheet.create({
   center: { flex: 1, alignItems: "center", justifyContent: "center" },
+  sheetBackdrop: {
+    flex: 1,
+    backgroundColor: "rgba(0,0,0,0.45)",
+    justifyContent: "flex-end",
+  },
+  sheetCard: {
+    height: "92%",
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
+    overflow: "hidden",
+  },
+  sheetHandle: {
+    width: 40,
+    height: 4,
+    borderRadius: 2,
+    alignSelf: "center",
+    marginTop: Spacing.two,
+    marginBottom: Spacing.two,
+    opacity: 0.6,
+  },
+  sheetCloseFab: {
+    position: "absolute",
+    top: Spacing.three,
+    right: Spacing.three,
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    backgroundColor: "rgba(0,0,0,0.45)",
+    alignItems: "center",
+    justifyContent: "center",
+    zIndex: 10,
+  },
+  sheetWebview: { flex: 1 },
   hero: {
     alignItems: "center",
     paddingHorizontal: Spacing.four,
@@ -337,10 +399,9 @@ const styles = StyleSheet.create({
     fontSize: 16,
   },
   cardLogos: {
-    width: 160,
-    height: 28,
+    width: 240,
+    height: 42,
     alignSelf: "center",
     marginTop: Spacing.four,
-    opacity: 0.8,
   },
 });

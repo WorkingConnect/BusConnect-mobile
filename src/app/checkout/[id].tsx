@@ -3,6 +3,7 @@ import {
   ActivityIndicator,
   Image,
   KeyboardAvoidingView,
+  Modal,
   Platform,
   Pressable,
   ScrollView,
@@ -11,7 +12,7 @@ import {
   View,
 } from "react-native";
 import { Text } from "@/components/ui/text";
-import { SafeAreaView } from "react-native-safe-area-context";
+import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
 import {
   WebView,
@@ -183,6 +184,7 @@ function PromoCodeField({
 
 export default function CheckoutScreen() {
   const theme = useTheme();
+  const insets = useSafeAreaInsets();
   const { session } = useAuth();
   const { id } = useLocalSearchParams<{ id: string }>();
   const [stage, setStage] = useState<Stage>("loading");
@@ -269,14 +271,23 @@ export default function CheckoutScreen() {
 
   function payWithCard() {
     if (!id || !session) return;
+    setError(null);
     setStage("card");
     checkoutBooking(session.access_token, id)
       .then(setCheckout)
-      .catch((e) =>
+      .catch((e) => {
         setError(
           e instanceof ApiError ? e.message : "Could not start payment.",
-        ),
-      );
+        );
+        setStage("choose");
+      });
+  }
+
+  // Cancelling out of the sheet just drops back to the payment-method
+  // picker — the pending Dialog transaction simply expires on its own TTL.
+  function closeCardSheet() {
+    setCheckout(null);
+    setStage("choose");
   }
 
   // "Pay from wallet" no longer pays immediately — it opens a confirmation
@@ -315,6 +326,7 @@ export default function CheckoutScreen() {
   // decline (declines/cancels still land on the redirect URL above).
   function onLoadError(_event: WebViewErrorEvent) {
     setError("Payment could not start. Please try again.");
+    setStage("choose");
   }
 
   const hero = (
@@ -333,7 +345,7 @@ export default function CheckoutScreen() {
     </SafeAreaView>
   );
 
-  if (error && stage !== "choose" && stage !== "wallet-confirm") {
+  if (error && stage !== "choose" && stage !== "wallet-confirm" && stage !== "card") {
     return (
       <View style={{ flex: 1, backgroundColor: theme.background }}>
         {hero}
@@ -344,15 +356,13 @@ export default function CheckoutScreen() {
     );
   }
 
-  if (stage === "loading" || (stage === "card" && !checkout)) {
+  if (stage === "loading") {
     return (
       <View style={{ flex: 1, backgroundColor: theme.background }}>
         {hero}
         <View style={styles.center}>
           <ActivityIndicator color={theme.brand} />
-          <Text style={{ color: theme.textSecondary, marginTop: 12 }}>
-            {stage === "card" ? "Redirecting to secure checkout…" : "Loading…"}
-          </Text>
+          <Text style={{ color: theme.textSecondary, marginTop: 12 }}>Loading…</Text>
         </View>
       </View>
     );
@@ -372,7 +382,7 @@ export default function CheckoutScreen() {
     );
   }
 
-  if (stage === "choose") {
+  if (stage === "choose" || stage === "card") {
     const insufficientWallet =
       wallet !== null && totalWithFee !== null && wallet.balance < totalWithFee;
     return (
@@ -500,7 +510,7 @@ export default function CheckoutScreen() {
                 )}
                 <View style={styles.summaryRow}>
                   <Text style={{ color: theme.textSecondary, fontSize: 14 }}>
-                    Convenience fee ({convenienceFeePct}%)
+                    Convenience fee
                   </Text>
                   <Text style={{ color: theme.text, fontSize: 14 }}>
                     {formatLkr((subtotalAfterDiscount ?? 0) * (convenienceFeePct / 100))}
@@ -659,6 +669,86 @@ export default function CheckoutScreen() {
             </Pressable>
           </ScrollView>
         </KeyboardAvoidingView>
+
+        <Modal
+          visible={stage === "card"}
+          transparent
+          animationType="slide"
+          statusBarTranslucent
+          onRequestClose={closeCardSheet}
+        >
+          <View style={styles.sheetBackdrop}>
+            <Pressable style={StyleSheet.absoluteFill} onPress={closeCardSheet} />
+            <View
+              style={[
+                styles.sheetCard,
+                { backgroundColor: theme.background, paddingBottom: insets.bottom || Spacing.four },
+              ]}
+            >
+              <View style={[styles.sheetHandle, { backgroundColor: theme.border }]} />
+              <Pressable
+                onPress={closeCardSheet}
+                hitSlop={10}
+                style={styles.sheetCloseFab}
+              >
+                <Ionicons name="close" size={18} color="#fff" />
+              </Pressable>
+
+              {!checkout && (
+                <View style={styles.center}>
+                  <ActivityIndicator color={theme.brand} />
+                  <Text style={{ color: theme.textSecondary, marginTop: 12 }}>
+                    Redirecting to secure checkout…
+                  </Text>
+                </View>
+              )}
+
+              {checkout && (
+                <WebView
+                  style={styles.sheetWebview}
+                  // Load Dialog's hosted checkout page directly — unlike MPGS's
+                  // checkout.min.js SDK (which needed a bootstrap HTML shell with a
+                  // real baseUrl origin to avoid an anti-embedding script error),
+                  // Dialog's Connect API hands back a ready-to-use URL with nothing to
+                  // configure client-side.
+                  source={{ uri: checkout.url }}
+                  onNavigationStateChange={onNavigate}
+                  onError={onLoadError}
+                  onShouldStartLoadWithRequest={(req) => {
+                    if (id && req.url.includes(`/bookings/${id}`)) {
+                      router.replace({ pathname: "/bookings/[id]", params: { id } });
+                      return false;
+                    }
+                    return true;
+                  }}
+                  // injectedJavaScriptBeforeContentLoaded runs on every navigation in
+                  // this WebView, so it reaches Dialog's real hosted page (not just an
+                  // initial bootstrap document) — needed to fix two separate issues
+                  // that caused the screen to zoom in and never settle while entering
+                  // card details:
+                  //  1. A correct, explicit no-zoom viewport (maximum-scale=1 AND
+                  //     user-scalable=no — Android WebView respects the former,
+                  //     iOS WKWebView the latter).
+                  //  2. A <style> rule forcing every form field to 16px+. This is the
+                  //     actual root cause, independent of the viewport setup entirely:
+                  //     WebKit auto-zooms the whole page on focus for any input whose
+                  //     font-size is under 16px, to keep the text legible — a
+                  //     documented iOS Safari/WKWebView behaviour, not a bug in our
+                  //     viewport setup. A <style> tag (vs. setting each input's style
+                  //     once) keeps working even for fields rendered after this script
+                  //     runs.
+                  injectedJavaScriptBeforeContentLoaded={PIN_ZOOM_SCRIPT}
+                  startInLoadingState
+                  renderLoading={() => (
+                    <View style={[StyleSheet.absoluteFill, styles.center, { backgroundColor: theme.background }]}>
+                      <ActivityIndicator color={theme.brand} />
+                    </View>
+                  )}
+                />
+              )}
+            </View>
+          </View>
+        </Modal>
       </View>
     );
   }
@@ -745,58 +835,44 @@ export default function CheckoutScreen() {
     );
   }
 
-  if (!checkout) return null;
-
-  return (
-    <View style={{ flex: 1, backgroundColor: theme.background }}>
-      {hero}
-      <WebView
-        style={{ flex: 1 }}
-        // Load Dialog's hosted checkout page directly — unlike MPGS's
-        // checkout.min.js SDK (which needed a bootstrap HTML shell with a
-        // real baseUrl origin to avoid an anti-embedding script error),
-        // Dialog's Connect API hands back a ready-to-use URL with nothing to
-        // configure client-side.
-        source={{ uri: checkout.url }}
-        onNavigationStateChange={onNavigate}
-        onError={onLoadError}
-        onShouldStartLoadWithRequest={(req) => {
-          if (id && req.url.includes(`/bookings/${id}`)) {
-            router.replace({ pathname: "/bookings/[id]", params: { id } });
-            return false;
-          }
-          return true;
-        }}
-        // injectedJavaScriptBeforeContentLoaded runs on every navigation in
-        // this WebView, so it reaches Dialog's real hosted page (not just an
-        // initial bootstrap document) — needed to fix two separate issues
-        // that caused the screen to zoom in and never settle while entering
-        // card details:
-        //  1. A correct, explicit no-zoom viewport (maximum-scale=1 AND
-        //     user-scalable=no — Android WebView respects the former,
-        //     iOS WKWebView the latter).
-        //  2. A <style> rule forcing every form field to 16px+. This is the
-        //     actual root cause, independent of the viewport meta entirely:
-        //     WebKit auto-zooms the whole page on focus for any input whose
-        //     font-size is under 16px, to keep the text legible — a
-        //     documented iOS Safari/WKWebView behaviour, not a bug in our
-        //     viewport setup. A <style> tag (vs. setting each input's style
-        //     once) keeps working even for fields rendered after this script
-        //     runs.
-        injectedJavaScriptBeforeContentLoaded={PIN_ZOOM_SCRIPT}
-        startInLoadingState
-        renderLoading={() => (
-          <View style={[StyleSheet.absoluteFill, styles.center, { backgroundColor: theme.background }]}>
-            <ActivityIndicator color={theme.brand} />
-          </View>
-        )}
-      />
-    </View>
-  );
+  return null;
 }
 
 const styles = StyleSheet.create({
   center: { flex: 1, alignItems: "center", justifyContent: "center" },
+  sheetBackdrop: {
+    flex: 1,
+    backgroundColor: "rgba(0,0,0,0.45)",
+    justifyContent: "flex-end",
+  },
+  sheetCard: {
+    height: "92%",
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
+    overflow: "hidden",
+  },
+  sheetHandle: {
+    width: 40,
+    height: 4,
+    borderRadius: 2,
+    alignSelf: "center",
+    marginTop: Spacing.two,
+    marginBottom: Spacing.two,
+    opacity: 0.6,
+  },
+  sheetCloseFab: {
+    position: "absolute",
+    top: Spacing.three,
+    right: Spacing.three,
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    backgroundColor: "rgba(0,0,0,0.45)",
+    alignItems: "center",
+    justifyContent: "center",
+    zIndex: 10,
+  },
+  sheetWebview: { flex: 1 },
   promoInput: {
     flex: 1,
     borderWidth: 1,
@@ -876,7 +952,7 @@ const styles = StyleSheet.create({
     padding: Spacing.four,
     marginBottom: Spacing.three,
   },
-  cardLogos: { width: 64, height: 22 },
+  cardLogos: { width: 92, height: 32 },
   summaryCard: {
     borderWidth: 1,
     borderRadius: 16,
