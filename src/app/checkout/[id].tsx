@@ -22,6 +22,7 @@ import type { WebViewErrorEvent } from "react-native-webview/lib/WebViewTypes";
 import { useLocalSearchParams, router } from "expo-router";
 import { useTheme } from "@/hooks/use-theme";
 import { useAuth } from "@/lib/auth";
+import { TurnstileWebView } from "@/components/turnstile-webview";
 import {
   checkoutBooking,
   cancelBooking,
@@ -77,6 +78,8 @@ const PIN_ZOOM_SCRIPT = `
 `;
 
 type Stage = "loading" | "choose" | "wallet-confirm" | "wallet-paying" | "card";
+
+const TURNSTILE_ENABLED = !!process.env.EXPO_PUBLIC_TURNSTILE_SITE_KEY;
 
 /** Server validates + applies the code atomically (see applyBookingOffer's
  *  doc comment) — this is just the input + applied/remove chip; `onChanged`
@@ -193,6 +196,12 @@ export default function CheckoutScreen() {
   const [checkout, setCheckout] = useState<DialogCheckoutSession | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [secondsLeft, setSecondsLeft] = useState<number | null>(null);
+  const [turnstileToken, setTurnstileToken] = useState<string | null>(null);
+  // Bumped on a failed checkout attempt to force-remount TurnstileWebView —
+  // a Turnstile token is single-use server-side (Cloudflare's siteverify
+  // rejects an already-verified token), so a retry after any failure needs
+  // a fresh one rather than resending the spent one.
+  const [turnstileKey, setTurnstileKey] = useState(0);
   const amount = booking?.amount ?? null;
   const expiresAt = booking?.holds?.[0]?.expires_at ?? null;
   // Shared across every stage below — a payer can sit on the wallet-confirm
@@ -269,18 +278,32 @@ export default function CheckoutScreen() {
       );
   }, [id, session]);
 
-  function payWithCard() {
-    if (!id || !session) return;
-    setError(null);
-    setStage("card");
-    checkoutBooking(session.access_token, id)
+  // Turnstile has no RN SDK — TurnstileWebView mounts as soon as the booking
+  // loads (well before the payer reaches this screen's card step), so a
+  // token is normally already sitting in state by the time payWithCard()
+  // runs. This effect is what actually starts checkout once both the
+  // "card" stage is active AND (when Turnstile is configured) a token
+  // exists — it re-runs as the token arrives if payWithCard() happened to
+  // fire first.
+  useEffect(() => {
+    if (stage !== "card" || checkout || !id || !session) return;
+    if (TURNSTILE_ENABLED && !turnstileToken) return;
+    checkoutBooking(session.access_token, id, turnstileToken ?? undefined)
       .then(setCheckout)
       .catch((e) => {
         setError(
           e instanceof ApiError ? e.message : "Could not start payment.",
         );
         setStage("choose");
+        setTurnstileToken(null);
+        setTurnstileKey((k) => k + 1);
       });
+  }, [stage, checkout, id, session, turnstileToken]);
+
+  function payWithCard() {
+    if (!id || !session) return;
+    setError(null);
+    setStage("card");
   }
 
   // Cancelling out of the sheet just drops back to the payment-method
@@ -387,6 +410,10 @@ export default function CheckoutScreen() {
       wallet !== null && totalWithFee !== null && wallet.balance < totalWithFee;
     return (
       <View style={{ flex: 1, backgroundColor: theme.background }}>
+        {/* Mounted as soon as this stage renders (well before "Pay with
+            card" is tapped) so a token is usually already in state by the
+            time payWithCard()'s effect needs one. */}
+        <TurnstileWebView key={turnstileKey} onToken={setTurnstileToken} />
         {hero}
         <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === "ios" ? "padding" : undefined}>
           <ScrollView contentContainerStyle={styles.chooseContainer} keyboardShouldPersistTaps="handled">

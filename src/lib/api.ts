@@ -395,9 +395,10 @@ export function getMyReview(accessToken: string, tripId: string) {
   return request<ReviewResult | null>(`/reviews/mine?tripId=${tripId}`, { accessToken });
 }
 
-export function checkoutBooking(accessToken: string, bookingId: string) {
+export function checkoutBooking(accessToken: string, bookingId: string, turnstileToken?: string) {
   return request<DialogCheckoutSession>(`/bookings/${bookingId}/pay`, {
     method: "POST",
+    body: JSON.stringify({ turnstileToken }),
     accessToken,
   });
 }
