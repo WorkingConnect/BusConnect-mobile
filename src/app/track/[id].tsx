@@ -15,7 +15,7 @@ import * as Location from "expo-location";
 import * as Notifications from "expo-notifications";
 import { useLocalSearchParams, router } from "expo-router";
 import { useTheme } from "@/hooks/use-theme";
-import { supabase } from "@/lib/supabase";
+import { subscribeToRoom } from "@/lib/realtime";
 import {
   getTripRoute,
   getTripLive,
@@ -142,37 +142,21 @@ export default function TrackScreen() {
       });
   }, [id, stopId]);
 
+  // Live position + status/sharing via BusConnect-api's realtime gateway —
+  // replaces the old postgres_changes subscription on trip_gps inserts and
+  // trips row updates with a bare `trip_live` signal (see
+  // RealtimeService.emitTripLive), emitted right after record_trip_gps /
+  // setTripStatus / setLocationSharing succeed. The handler re-fetches
+  // get_trip_live either way, so this only changes the transport.
   useEffect(() => {
     if (!id) return;
     refresh();
-    const channel = supabase
-      .channel(`trip-track:${id}`)
-      .on(
-        "postgres_changes",
-        {
-          event: "INSERT",
-          schema: "public",
-          table: "trip_gps",
-          filter: `trip_id=eq.${id}`,
-        },
-        refresh,
-      )
-      .on(
-        "postgres_changes",
-        {
-          event: "UPDATE",
-          schema: "public",
-          table: "trips",
-          filter: `id=eq.${id}`,
-        },
-        refresh,
-      )
-      .subscribe();
+    const unsubscribe = subscribeToRoom(`trip-track:${id}`, "trip_live", refresh);
     const poll = setInterval(refresh, POLL_MS);
     // Tick so the "last seen" staleness re-evaluates without a new event.
     const tick = setInterval(() => setNow(Date.now()), 5_000);
     return () => {
-      void supabase.removeChannel(channel);
+      unsubscribe();
       clearInterval(poll);
       clearInterval(tick);
     };

@@ -1,4 +1,4 @@
-import { supabase } from "./supabase";
+const API_BASE = process.env.EXPO_PUBLIC_API_BASE_URL ?? "http://localhost:3000/api";
 
 export interface Location {
   id: string;
@@ -7,17 +7,19 @@ export interface Location {
   name_ta: string | null;
 }
 
-/** Public read under RLS (see BusConnect-api/supabase/migrations/0003_rls.sql) —
- * same direct-Supabase-read pattern as BusConnect-web's lib/locations.ts.
- * Scoped to list_bookable_locations() (0084) rather than the raw `locations`
- * table, so the From/To pickers only ever offer stops that are actually on
- * a route with a currently bookable trip — not every location ever created. */
+/**
+ * The bookable location catalog, via BusConnect-api's /public/locations
+ * (list_bookable_locations(), 0084) — replaces the old direct-Supabase
+ * read, so the From/To pickers only ever offer stops that are actually on
+ * a route with a currently bookable trip.
+ */
 export async function listLocations(): Promise<Location[]> {
-  const { data, error } = await supabase.rpc("list_bookable_locations");
-
-  if (error) {
-    console.error("listLocations:", error.message);
+  try {
+    const res = await fetch(`${API_BASE}/public/locations`);
+    if (!res.ok) throw new Error(res.statusText);
+    return await res.json();
+  } catch (e) {
+    console.error("listLocations:", (e as Error).message);
     return [];
   }
-  return data ?? [];
 }

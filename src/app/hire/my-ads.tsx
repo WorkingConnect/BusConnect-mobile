@@ -27,7 +27,7 @@ export default function MyHireAdsScreen() {
 
   const load = useCallback(() => {
     if (!session) return;
-    listMyHireListings(session.user.id)
+    listMyHireListings(session.access_token)
       .then(setListings)
       .catch(() => setError("Could not load your ads. Pull down to try again."));
   }, [session]);

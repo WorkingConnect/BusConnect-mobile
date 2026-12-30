@@ -1,4 +1,4 @@
-import { supabase } from "./supabase";
+const API_BASE = process.env.EXPO_PUBLIC_API_BASE_URL ?? "http://localhost:3000/api";
 
 export type OfferTheme = "amber" | "yellow" | "pink" | "blue" | "green";
 
@@ -12,50 +12,21 @@ export interface Offer {
   imageUrl: string | null;
 }
 
-interface OfferRow {
-  id: string;
-  title: string;
-  code: string;
-  valid_till: string;
-  terms: string[] | null;
-  theme: OfferTheme;
-  image_url: string | null;
-}
-
-function todayIso() {
-  return new Date().toISOString().slice(0, 10);
-}
-
 /**
- * Offers for the home screen's "Offers for you" carousel — the same
- * `offers` table BusConnect-web reads (see 0099_offers.sql), whose RLS
- * already restricts the anon client to `is_active` rows. The `valid_till`
- * filter here additionally drops ones that are still marked active but
- * have quietly expired.
- *
+ * Offers for the home screen's "Offers for you" carousel — via
+ * BusConnect-api's /public/offers, replacing the old direct-Supabase read.
  * Display-only: copying a code doesn't validate or apply a discount
- * anywhere in the booking flow yet.
+ * anywhere in the booking flow on its own.
  */
 export async function listOffers(): Promise<Offer[]> {
-  const { data, error } = await supabase
-    .from("offers")
-    .select("id, title, code, valid_till, terms, theme, image_url")
-    .gte("valid_till", todayIso())
-    .order("sort_order")
-    .order("created_at", { ascending: false });
-  if (error) {
-    console.error("listOffers: could not load offers —", error.message);
+  try {
+    const res = await fetch(`${API_BASE}/public/offers`);
+    if (!res.ok) throw new Error(res.statusText);
+    return await res.json();
+  } catch (e) {
+    console.error("listOffers: could not load offers —", (e as Error).message);
     return [];
   }
-  return ((data ?? []) as unknown as OfferRow[]).map((o) => ({
-    id: o.id,
-    title: o.title,
-    code: o.code,
-    validTill: o.valid_till,
-    terms: o.terms ?? [],
-    theme: o.theme,
-    imageUrl: o.image_url,
-  }));
 }
 
 export function formatValidTill(iso: string) {

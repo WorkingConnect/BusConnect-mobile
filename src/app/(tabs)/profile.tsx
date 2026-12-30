@@ -17,7 +17,7 @@ import { Text } from "@/components/ui/text";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { router, useFocusEffect } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
-import type { Session } from "@supabase/supabase-js";
+import type { Session } from "@/lib/supabase";
 import { useTheme } from "@/hooks/use-theme";
 import { useThemeMode } from "@/lib/theme-mode-context";
 import { useNetworkStatus } from "@/hooks/use-network-status";
@@ -199,7 +199,6 @@ export default function ProfileScreen() {
           <ProfileForm
             profile={profile}
             accessToken={session.access_token}
-            provider={session.user.app_metadata?.provider ?? null}
             onSaved={setProfile}
             theme={theme}
           />
@@ -284,13 +283,11 @@ function ProfileHero({
 function ProfileForm({
   profile,
   accessToken,
-  provider,
   onSaved,
   theme,
 }: {
   profile: MyProfile;
   accessToken: string;
-  provider: string | null;
   onSaved: (p: MyProfile) => void;
   theme: ReturnType<typeof useTheme>;
 }) {
@@ -304,10 +301,11 @@ function ProfileForm({
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
 
-  // Google owns the email on a Google sign-in; the phone number is the login
-  // credential itself on phone-OTP sign-in — neither is safe to edit here.
-  const emailLocked = provider === "google";
-  const phoneLocked = provider === "phone";
+  // Every account signs in by phone + password — that phone number is the
+  // login credential itself, so it isn't safe to edit here. Email has no
+  // such role and stays editable.
+  const emailLocked = false;
+  const phoneLocked = true;
 
   function startEditing() {
     setError(null);

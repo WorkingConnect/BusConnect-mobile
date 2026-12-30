@@ -1,4 +1,4 @@
-import { supabase } from "./supabase";
+const API_BASE = process.env.EXPO_PUBLIC_API_BASE_URL ?? "http://localhost:3000/api";
 
 /** Bus hire listings — a classifieds board, deliberately separate from the
  * booking system (see BusConnect-api/supabase/migrations/0088 & 0090).
@@ -34,9 +34,6 @@ export interface HireListing {
   is_archived: boolean;
   created_at: string;
 }
-
-const LISTING_COLUMNS =
-  "id, posted_by, title, description, bus_type, condition, seat_count, is_ac, bus_model, manufacturing_year, features, price_amount, price_type, min_hire_duration, area, suitable_for, province, district, city, contact_name, contact_phone, contact_whatsapp, preferred_contact_method, driver_included, images, moderation_status, is_archived, created_at";
 
 /** Shared value/label vocabulary for every picker/select in the post form —
  * kept here so the post form, browse cards, and detail screen all show the
@@ -162,46 +159,38 @@ export function getContactVisibility(listing: {
  * pattern as listLocations(). Only ever shows approved, non-archived
  * listings; a signed-out browser sees the same thing. */
 export async function listHireListings(): Promise<HireListing[]> {
-  const { data, error } = await supabase
-    .from("bus_hire_listings")
-    .select(LISTING_COLUMNS)
-    .eq("moderation_status", "approved")
-    .eq("is_archived", false)
-    .order("created_at", { ascending: false });
-
-  if (error) {
-    console.error("listHireListings:", error.message);
+  try {
+    const res = await fetch(`${API_BASE}/public/hire-listings`);
+    if (!res.ok) throw new Error(res.statusText);
+    return await res.json();
+  } catch (e) {
+    console.error("listHireListings:", (e as Error).message);
     return [];
   }
-  return data ?? [];
 }
 
 export async function getHireListing(id: string): Promise<HireListing | null> {
-  const { data, error } = await supabase
-    .from("bus_hire_listings")
-    .select(LISTING_COLUMNS)
-    .eq("id", id)
-    .maybeSingle();
-
-  if (error) {
-    console.error("getHireListing:", error.message);
+  try {
+    const res = await fetch(`${API_BASE}/public/hire-listings/${id}`);
+    if (res.status === 404) return null;
+    if (!res.ok) throw new Error(res.statusText);
+    return await res.json();
+  } catch (e) {
+    console.error("getHireListing:", (e as Error).message);
     return null;
   }
-  return data;
 }
 
-/** The signed-in user's own listings, any status — RLS's posted_by clause
- * covers this without needing an API round trip. */
-export async function listMyHireListings(userId: string): Promise<HireListing[]> {
-  const { data, error } = await supabase
-    .from("bus_hire_listings")
-    .select(LISTING_COLUMNS)
-    .eq("posted_by", userId)
-    .order("created_at", { ascending: false });
-
-  if (error) {
-    console.error("listMyHireListings:", error.message);
+/** The signed-in user's own listings, any status. */
+export async function listMyHireListings(accessToken: string): Promise<HireListing[]> {
+  try {
+    const res = await fetch(`${API_BASE}/hire-listings/mine`, {
+      headers: { Authorization: `Bearer ${accessToken}` },
+    });
+    if (!res.ok) throw new Error(res.statusText);
+    return await res.json();
+  } catch (e) {
+    console.error("listMyHireListings:", (e as Error).message);
     return [];
   }
-  return data ?? [];
 }

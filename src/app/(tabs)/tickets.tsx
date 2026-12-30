@@ -77,7 +77,7 @@ export default function TicketsScreen() {
 
   const load = useCallback(() => {
     if (!session) return;
-    listMyBookings()
+    listMyBookings(session.access_token)
       .then(setBookings)
       .catch(() => setError("Could not load your tickets."));
   }, [session]);

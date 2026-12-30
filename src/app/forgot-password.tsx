@@ -14,18 +14,18 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { router } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import { useTheme } from "@/hooks/use-theme";
-import { supabase } from "@/lib/supabase";
+import { requestPasswordReset, resetPassword, ApiError } from "@/lib/api";
 import { PhoneField } from "@/components/phone-field";
 import { Banner } from "@/components/banner";
 import { toE164 } from "@/lib/phone";
 import { Spacing, BrandFonts } from "@/constants/theme";
 
 /**
- * Verifying the OTP itself completes sign-in (Supabase treats a correct
- * phone OTP as a full authentication, same as it does during sign-up) —
- * so by the time the user reaches the "new password" stage they already
- * have a live session, and updateUser({ password }) just sets it on that
- * session. No separate "reset token" concept needed.
+ * The OTP and the new password are verified together in one call
+ * (AuthService#resetPassword) rather than Supabase's old two-step
+ * verify-then-updateUser — so a wrong code only surfaces once the final
+ * "Save new password" submit. No session is created by this flow; the user
+ * signs in with their new password afterward, same as a first-time login.
  */
 export default function ForgotPasswordScreen() {
   const theme = useTheme();
@@ -39,24 +39,22 @@ export default function ForgotPasswordScreen() {
   async function sendCode() {
     setError(null);
     setLoading(true);
-    const { error } = await supabase.auth.signInWithOtp({
-      phone: toE164(phone),
-    });
-    setLoading(false);
-    if (error) return setError(error.message);
-    setStage("otp");
+    try {
+      await requestPasswordReset(toE164(phone));
+      setStage("otp");
+    } catch (e) {
+      setError(e instanceof ApiError ? e.message : "Could not send the code. Try again.");
+    } finally {
+      setLoading(false);
+    }
   }
 
-  async function verifyCode() {
+  function verifyCode() {
     setError(null);
-    setLoading(true);
-    const { error } = await supabase.auth.verifyOtp({
-      phone: toE164(phone),
-      token: otp,
-      type: "sms",
-    });
-    setLoading(false);
-    if (error) return setError(error.message);
+    if (otp.trim().length < 6) {
+      setError("Enter the 6-digit code.");
+      return;
+    }
     setStage("password");
   }
 
@@ -67,10 +65,14 @@ export default function ForgotPasswordScreen() {
       return;
     }
     setLoading(true);
-    const { error } = await supabase.auth.updateUser({ password });
-    setLoading(false);
-    if (error) return setError(error.message);
-    router.replace("/");
+    try {
+      await resetPassword(toE164(phone), otp.trim(), password);
+      router.replace("/login");
+    } catch (e) {
+      setError(e instanceof ApiError ? e.message : "Could not reset your password.");
+    } finally {
+      setLoading(false);
+    }
   }
 
   return (

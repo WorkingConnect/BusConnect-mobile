@@ -183,7 +183,7 @@ export default function HireListingFormScreen() {
     setUploadingPhoto(true);
     setError(null);
     try {
-      const url = await uploadBusHirePhoto(session.user.id, result.assets[0].uri);
+      const url = await uploadBusHirePhoto(session.access_token, result.assets[0].uri);
       setImages((prev) => [...prev, url]);
     } catch {
       setError("Photo upload failed. Try again.");

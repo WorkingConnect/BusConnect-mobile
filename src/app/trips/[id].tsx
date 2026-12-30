@@ -15,7 +15,7 @@ import { Ionicons } from "@expo/vector-icons";
 import { useLocalSearchParams, router } from "expo-router";
 import { useTheme } from "@/hooks/use-theme";
 import { useAuth } from "@/lib/auth";
-import { supabase } from "@/lib/supabase";
+import { subscribeToRoom } from "@/lib/realtime";
 import {
   getTrip,
   getSeatmap,
@@ -79,24 +79,16 @@ export default function TripDetailScreen() {
       .catch(() => void 0);
   }, [id]);
 
-  // Live seat updates via Supabase Realtime Broadcast — a DB trigger
-  // (0123_seat_holds_broadcast_only.sql) sends an explicitly-constructed,
-  // safe-columns-only payload on the `seat_holds:${id}` topic, rather than
-  // postgres_changes reading the raw WAL row (which includes held_by/
-  // booking_id — not subject to the column-level grants 0113 locked down
-  // for REST). The handler ignores the payload content either way and just
-  // re-fetches the seatmap, so this only changes the transport.
+  // Live seat updates via BusConnect-api's realtime gateway — a bare signal
+  // event with no row data (see RealtimeService.emitSeatUpdate), so there's
+  // nothing to leak the way postgres_changes's raw WAL passthrough could
+  // (see 0123_seat_holds_broadcast_only.sql, which this supersedes). The
+  // handler just re-fetches the seatmap either way.
   useEffect(() => {
     if (!id) return;
-    const channel = supabase
-      .channel(`seat_holds:${id}`)
-      .on("broadcast", { event: "seat_update" }, () => {
-        void getSeatmap(id).then(setSeatmap);
-      })
-      .subscribe();
-    return () => {
-      void supabase.removeChannel(channel);
-    };
+    return subscribeToRoom(`seat_holds:${id}`, "seat_update", () => {
+      void getSeatmap(id).then(setSeatmap);
+    });
   }, [id]);
 
   const seatStates = useMemo(() => {

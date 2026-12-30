@@ -1,7 +1,6 @@
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
-import { InteractionManager } from "react-native";
-import type { Session } from "@supabase/supabase-js";
-import { supabase } from "./supabase";
+import { AppState, InteractionManager } from "react-native";
+import { supabase, type Session } from "./supabase";
 import { registerForPushNotifications, unregisterCurrentPushToken } from "./push-notifications";
 
 interface AuthContextValue {
@@ -37,10 +36,26 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       .finally(() => setLoading(false));
     const {
       data: { subscription },
-    } = supabase.auth.onAuthStateChange((_event, newSession) => {
+    } = supabase.auth.onAuthStateChange((newSession) => {
       setSession(newSession);
     });
-    return () => subscription.unsubscribe();
+
+    // Our own JWTs have no proactive background refresh timer (unlike
+    // supabase-js's internal one, which also didn't survive backgrounding —
+    // see the old startAutoRefresh/stopAutoRefresh AppState handler this
+    // replaces). Re-checking on every foreground instead means a session
+    // that silently expired while backgrounded gets transparently refreshed
+    // (or the user signed out) the moment the app is actually used again,
+    // rather than surfacing as a generic "Invalid or expired token" from
+    // the API on the next request.
+    const appStateSub = AppState.addEventListener("change", (state) => {
+      if (state === "active") void supabase.auth.refreshIfNeeded();
+    });
+
+    return () => {
+      subscription.unsubscribe();
+      appStateSub.remove();
+    };
   }, []);
 
   // Register the device's push token once per signed-in user — not on every
