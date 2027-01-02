@@ -29,7 +29,7 @@ import {
 import { listActiveOperators, type OperatorSummary } from "@/lib/operators";
 import { listOffers, type Offer } from "@/lib/offers";
 import { OfferCard } from "@/components/offer-card";
-import { getWallet, type Wallet } from "@/lib/api";
+import { getWallet, getMyProfile, type Wallet } from "@/lib/api";
 import { NotificationBell } from "@/components/notification-bell";
 import { Spacing, BottomTabInset, TabBarBaseHeight, BrandFonts } from "@/constants/theme";
 
@@ -101,10 +101,7 @@ export default function SearchScreen() {
   const [operators, setOperators] = useState<OperatorSummary[] | null>(null);
   const [offers, setOffers] = useState<Offer[] | null>(null);
   const [wallet, setWallet] = useState<Wallet | null>(null);
-
-  const firstName = (
-    session?.user.user_metadata?.full_name as string | undefined
-  )?.split(" ")[0];
+  const [firstName, setFirstName] = useState<string | undefined>(undefined);
 
   // Retries on every focus, not just mount — a one-shot fetch here can't
   // recover from a transient failure (e.g. a cold-start network blip),
@@ -138,6 +135,22 @@ export default function SearchScreen() {
       .then(setWallet)
       .catch(() => {
         // Non-critical here — the wallet screen itself surfaces real errors.
+      });
+  }, [session]);
+
+  // The session's own user_metadata is never populated on sign-in (only ever
+  // set at sign-up time, by the old Supabase-Auth-shaped shim) — fetch the
+  // real name from the passenger's own profile instead, same source of
+  // truth the profile screen itself uses.
+  useEffect(() => {
+    if (!session) {
+      setFirstName(undefined);
+      return;
+    }
+    void getMyProfile(session.access_token)
+      .then((profile) => setFirstName(profile.name?.split(" ")[0]))
+      .catch(() => {
+        // Non-critical — falls back to the generic tagline below.
       });
   }, [session]);
 
