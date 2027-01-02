@@ -15,8 +15,6 @@
       },
       "env": {
         "EXPO_PUBLIC_API_BASE_URL": "https://api.busconnect.lk/api",
-        "EXPO_PUBLIC_SUPABASE_URL": "https://rgsjhlpdcovaszskcigk.supabase.co",
-        "EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY": "sb_publishable_pUHGZ6lLtBMJJTYfODnZZA_aV8FCUae",
         "EXPO_PUBLIC_TURNSTILE_SITE_KEY": "0x4AAAAAAG0K0_UaBaII2ID_"
       }
     },
@@ -24,8 +22,6 @@
       "autoIncrement": true,
       "env": {
         "EXPO_PUBLIC_API_BASE_URL": "https://api.busconnect.lk/api",
-        "EXPO_PUBLIC_SUPABASE_URL": "https://rgsjhlpdcovaszskcigk.supabase.co",
-        "EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY": "sb_publishable_pUHGZ6lLtBMJJTYfODnZZA_aV8FCUae",
         "EXPO_PUBLIC_TURNSTILE_SITE_KEY": "0x4AAAAAAG0K0_UaBaII2ID_"
       }
     }
